@@ -1,0 +1,513 @@
+import { useState, useRef, useCallback, useEffect } from "react";
+
+/* ══════════════════════════════════════════
+GLOBAL STYLES AND LIGHT THEME
+══════════════════════════════════════════ */
+const G = () => (
+  <style>{`
+    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Dancing+Script:wght@700&family=JetBrains+Mono:wght@400;600&display=swap');
+    
+    :root {
+      /* Light Theme Palette */
+      --bg-main: #f0faf8;
+      --card-bg: #ffffff;
+      --text-main: #1e293b;
+      --text-muted: #64748b;
+      --border-color: #e2e8f0;
+      
+      /* Accents */
+      --accent-teal: #14b8a6;
+      --accent-teal-light: #ccfbf1;
+      --accent-teal-dark: #0f766e;
+      
+      /* Status */
+      --status-red: #ef4444;
+      --status-red-light: #fee2e2;
+      --status-amber: #f59e0b;
+      --status-amber-light: #fef3c7;
+      --status-green: #10b981;
+      --status-green-light: #d1fae5;
+    }
+
+    *,*::before,*::after { box-sizing:border-box; margin:0; padding:0; }
+    body { background-color: var(--bg-main); color: var(--text-main); }
+    .app { font-family: 'Plus Jakarta Sans', sans-serif; background-color: var(--bg-main); min-height: 100vh; max-width: 430px; margin: 0 auto; overflow-x: hidden; display: flex; flex-direction: column; }
+    
+    .mono { font-family: 'JetBrains Mono', monospace; }
+    .caligraphy { font-family: 'Dancing Script', cursive; }
+
+    /* Animations */
+    @keyframes splashFade {
+      0% { opacity: 0; transform: scale(0.95); }
+      20% { opacity: 1; transform: scale(1); }
+      80% { opacity: 1; transform: scale(1); }
+      100% { opacity: 0; transform: scale(1.05); visibility: hidden; }
+    }
+    @keyframes slideUp {
+      from { transform: translateY(40px); opacity: 0; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+    @keyframes fadeUp { 
+      from { opacity: 0; transform: translateY(6px); } 
+      to { opacity: 1; transform: translateY(0); } 
+    }
+    @keyframes pulseScan {
+      0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(20, 184, 166, 0.4); }
+      55% { transform: scale(1.05); box-shadow: 0 0 0 12px rgba(20, 184, 166, 0); }
+      100% { transform: scale(1); }
+    }
+
+    .splash-screen {
+      position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+      background: var(--bg-main); z-index: 9999;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      animation: splashFade 2.5s ease forwards;
+    }
+    .splash-text { font-size: 28px; font-weight: 800; color: var(--text-main); text-align: center; letter-spacing: -0.02em; }
+    .splash-sub { font-size: 24px; color: var(--accent-teal); margin-top: 8px; }
+
+    .card-in { animation: slideUp .4s cubic-bezier(0.16, 1, 0.3, 1) both; }
+    .fade-up { animation: fadeUp .3s ease forwards; }
+    .pulse { animation: pulseScan .65s ease; }
+    .press { transition: transform .1s ease, opacity .1s ease; }
+    .press:active { transform: scale(.96); opacity: 0.85; }
+
+    .inp { background: none; border: none; outline: none; width: 100%; font-family: 'Plus Jakarta Sans', sans-serif; font-size: 14px; font-weight: 600; color: var(--text-main); }
+    .inp::placeholder { color: var(--text-muted); font-weight: 500; }
+    
+    .edit-inp { 
+      background: #f8fafc; border: 1px solid var(--accent-teal); color: var(--text-main); 
+      padding: 4px 6px; border-radius: 6px; font-size: 12px; width: 100%; 
+      font-family: 'JetBrains Mono', monospace; font-weight: 600; outline: none;
+    }
+    .edit-inp:focus { box-shadow: 0 0 0 2px var(--accent-teal-light); }
+    
+    .shadow-sm { box-shadow: 0 1px 3px rgba(0,0,0,0.06), 0 1px 2px rgba(0,0,0,0.04); }
+    .shadow-md { box-shadow: 0 4px 6px -1px rgba(0,0,0,0.06), 0 2px 4px -1px rgba(0,0,0,0.04); }
+    .shadow-teal { box-shadow: 0 4px 14px -2px rgba(20, 184, 166, 0.3); }
+
+    ::-webkit-scrollbar { width: 0; }
+  `}</style>
+);
+
+/* ══════════════════════════════════════════
+MASTER DATABASE
+══════════════════════════════════════════ */
+const MASTER = [
+  {barcode:"4008500109427", rms:"DRM-001", gtin:"04008500109427", description:"BEPANTHEN OINTMENT 30G", brand:"BEPANTHEN", classification:"Dermatology", supplier:"Bayer Consumer Health", returnStatus:"Returnable"},
+  {barcode:"3574661298658", rms:"SKN-002", gtin:"03574661298658", description:"AVEENO SKIN RELIEF OIL 300ML", brand:"AVEENO", classification:"Dermatology", supplier:"J&J Consumer Inc", returnStatus:"Non-Returnable"},
+  {barcode:"6291100080069", rms:"ANL-003", gtin:"06291100080069", description:"ADOL 500MG CAPLETS 24S", brand:"ADOL", classification:"Analgesics", supplier:"Julphar Gulf Pharma", returnStatus:"Returnable"},
+];
+
+const AI = {
+  "00":{n:"sscc", l:18, f:true }, "01":{n:"gtin", l:14, f:true },
+  "10":{n:"batch", l:20, f:false}, "17":{n:"expiry", l:6, f:true },
+  "30":{n:"qty", l:8, f:false}
+};
+
+function fmtDate(raw) {
+  if (!raw || raw.length !== 6) return null;
+  const yy = parseInt(raw.slice(0,2));
+  const mm = raw.slice(2,4), dd = raw.slice(4,6);
+  const yr = yy > 50 ? 1900+yy : 2000+yy;
+  const day = dd === "00" ? "01" : dd;
+  return { disp:`${mm}/${String(yr).slice(-2)}`, date:new Date(yr, parseInt(mm)-1, parseInt(day)) };
+}
+
+function applyAI(res, ai, raw) {
+  const def = AI[ai]; if (!def) return;
+  const v = raw.trim();
+  switch(def.n) {
+    case "gtin": res.gtin = v; break;
+    case "batch": res.batch = v; break;
+    case "qty": res.qty = v; break;
+    case "expiry": {
+      const d = fmtDate(v); if (d) { res.expiry = d.disp; res.expiryDate = d.date; } break;
+    }
+    default: if (!res[def.n]) res[def.n] = v;
+  }
+}
+
+function parseSegment(seg, res) {
+  let pos = 0;
+  while (pos < seg.length) {
+    let hit = false;
+    for (const alen of [3, 2]) {
+      if (pos + alen > seg.length) continue;
+      const ai = seg.slice(pos, pos + alen);
+      const def = AI[ai]; if (!def) continue;
+      if (def.f) {
+        const end = pos + alen + def.l;
+        if (end <= seg.length) { applyAI(res, ai, seg.slice(pos + alen, end)); pos = end; hit = true; break; }
+      } else {
+        applyAI(res, ai, seg.slice(pos + alen, pos + alen + def.l));
+        pos = seg.length; hit = true; break;
+      }
+    }
+    if (!hit) break;
+  }
+}
+
+function parseGS1(raw) {
+  if (!raw?.trim()) return {};
+  const res = {}; const s = raw.trim();
+  if (/(\d{2,3})/.test(s)) {
+    const re = /\((\d{2,3})\)([^(]*)/g; let m;
+    while ((m = re.exec(s)) !== null) applyAI(res, m[1], m[2].replace(/[\x1d\n\r]/g,""));
+    return res;
+  }
+  if (s.includes("\x1d")) {
+    s.split("\x1d").filter(Boolean).forEach(g => parseSegment(g, res));
+    return Object.keys(res).length ? res : { rmsEntry: s.replace(/\x1d/g,"") };
+  }
+  parseSegment(s, res);
+  if (Object.keys(res).length) return res;
+  const c = s.replace(/\s/g,"");
+  if (/^\d{14}$/.test(c)) { res.gtin = c; return res; }
+  if (/^\d{13}$/.test(c)) { res.gtin = "0"+c; return res; }
+  if (/^\d{8,12}$/.test(c)) { res.gtin = c; return res; }
+  res.rmsEntry = c; return res;
+}
+
+const norm = g => (g||"").replace(/^0+/,"") || g;
+
+function lookup(parsed) {
+  if (parsed.gtin) {
+    const n = norm(parsed.gtin);
+    return MASTER.find(p => norm(p.gtin)===n || norm(p.barcode)===n) || null;
+  }
+  if (parsed.rmsEntry) {
+    return MASTER.find(p => p.rms.toUpperCase()===parsed.rmsEntry.toUpperCase()) || null;
+  }
+  return null;
+}
+
+/* ══════════════════════════════════════════
+RESULT CARD COMPONENT (Modern Light UI)
+══════════════════════════════════════════ */
+function ResultCard({scan, onClose, onUpdate}) {
+  const {product, parsed, id, ts} = scan;
+  const [isEditing, setIsEditing] = useState(false);
+  
+  const [formData, setFormData] = useState({
+    qty: parsed.qty || "1",
+    exp: parsed.expiry || "",
+    batch: parsed.batch || "",
+    price: scan.price || "0.00",
+    qtyAvail: scan.qtyAvail || "0"
+  });
+
+  const isReturn = product?.returnStatus === "Returnable";
+  const scanTime = new Date(ts).toLocaleString([], {weekday: 'short', hour: '2-digit', minute:'2-digit'});
+
+  const handleSave = () => {
+    setIsEditing(false);
+    onUpdate(id, formData);
+  };
+
+  return (
+    <div className="card-in shadow-md" style={{
+      background: "var(--card-bg)", border: "1px solid var(--border-color)", 
+      borderRadius: 16, padding: "16px", marginBottom: 16, position: "relative"
+    }}>
+      {/* Decorative top accent */}
+      <div style={{position: "absolute", top: 0, left: 0, right: 0, height: 4, background: "var(--accent-teal)", borderTopLeftRadius: 16, borderTopRightRadius: 16}}></div>
+
+      {/* Description and Action Header */}
+      <div style={{display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 12, marginTop: 4}}>
+        <div style={{fontSize: 16, fontWeight: 800, color: "var(--text-main)", lineHeight: 1.3}}>
+          {product?.description || <span style={{color:"var(--status-red)"}}>⚠ NOT IN MASTER</span>}
+          <div style={{fontSize: 11, fontWeight: 600, color: "var(--text-muted)", marginTop: 4}}>
+            {product?.brand || "Unknown Brand"}
+          </div>
+        </div>
+        <div style={{display: "flex", alignItems: "center", gap: 8}}>
+          <span style={{fontSize: 10, color: "var(--text-muted)", fontWeight: 500}}>{scanTime}</span>
+          <button onClick={() => isEditing ? handleSave() : setIsEditing(true)} className="press shadow-sm" style={{
+            background: isEditing ? "var(--accent-teal)" : "#f8fafc", 
+            color: isEditing ? "#fff" : "var(--text-main)", 
+            border: isEditing ? "none" : "1px solid var(--border-color)", 
+            borderRadius: 8, padding: "6px 10px", 
+            fontSize: 10, fontWeight: 700, cursor: "pointer"
+          }}>
+            {isEditing ? "SAVE" : "✏️ EDIT"}
+          </button>
+          <button onClick={onClose} style={{background: "transparent", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: 20, padding: 4}}>×</button>
+        </div>
+      </div>
+
+      {/* Inline Details: QTY, EXP, BATCH */}
+      <div style={{display: "flex", gap: 12, marginBottom: 16, fontSize: 12, fontWeight: 700, color: "var(--text-main)", background: "#f8fafc", padding: "10px", border: "1px solid var(--border-color)", borderRadius: 10}}>
+        <div style={{display: "flex", alignItems: "center", gap: 6}}>
+          <span style={{color: "var(--text-muted)", fontSize: 10, textTransform: "uppercase"}}>QTY</span>
+          {isEditing ? <input className="edit-inp" style={{width: 36, textAlign: "center"}} value={formData.qty} onChange={e=>setFormData({...formData, qty: e.target.value})} /> : <span className="mono">{formData.qty}</span>}
+        </div>
+        <div style={{display: "flex", alignItems: "center", gap: 6}}>
+          <span style={{color: "var(--text-muted)", fontSize: 10, textTransform: "uppercase"}}>EXP</span>
+          {isEditing ? <input className="edit-inp" style={{width: 55, textAlign: "center"}} placeholder="MM/YY" value={formData.exp} onChange={e=>setFormData({...formData, exp: e.target.value})} /> : <span className="mono" style={{color: formData.exp ? "inherit" : "var(--status-red)"}}>{formData.exp || "N/A"}</span>}
+        </div>
+        <div style={{display: "flex", alignItems: "center", gap: 6, flex: 1}}>
+          <span style={{color: "var(--text-muted)", fontSize: 10, textTransform: "uppercase"}}>BATCH</span>
+          {isEditing ? <input className="edit-inp" style={{flex: 1}} value={formData.batch} onChange={e=>setFormData({...formData, batch: e.target.value})} /> : <span className="mono truncate">{formData.batch || "N/A"}</span>}
+        </div>
+      </div>
+
+      {/* Class & Return Status */}
+      <div style={{display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, paddingBottom: 12, borderBottom: "1px dashed var(--border-color)"}}>
+        <div style={{fontSize: 12, fontWeight: 800, color: "var(--accent-teal)"}}>
+          <span style={{color: "var(--text-muted)", fontSize: 10, fontWeight: 600}}>CLASS </span> {product?.classification?.toUpperCase() || "UNKNOWN"}
+        </div>
+        <div style={{fontSize: 14, fontWeight: 800, padding: "4px 10px", borderRadius: 8, background: isReturn ? "var(--status-green-light)" : "var(--status-red-light)", color: isReturn ? "var(--status-green)" : "var(--status-red)"}}>
+          {product?.returnStatus ? (isReturn ? "↩ RETURNABLE" : "⊘ NON-RETURNABLE") : "UNKNOWN"}
+        </div>
+      </div>
+
+      {/* Grid for remaining details */}
+      <div style={{display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px 16px", fontSize: 11, color: "var(--text-main)"}}>
+        <div><span style={{color: "var(--text-muted)", fontWeight: 600}}>BARCODE: </span> <span className="mono" style={{fontWeight: 700}}>{product?.barcode || parsed.gtin || "N/A"}</span></div>
+        <div><span style={{color: "var(--text-muted)", fontWeight: 600}}>RMS CODE: </span> <span className="mono" style={{fontWeight: 700}}>{product?.rms || parsed.rmsEntry || "N/A"}</span></div>
+        
+        <div style={{display: "flex", alignItems: "center", gap: 6}}>
+          <span style={{color: "var(--text-muted)", fontWeight: 600}}>PRICE: </span> 
+          {isEditing ? <input className="edit-inp" style={{width: 60}} value={formData.price} onChange={e=>setFormData({...formData, price: e.target.value})} /> : <span style={{fontWeight: 700}}>{formData.price}</span>}
+        </div>
+        <div style={{display: "flex", alignItems: "center", gap: 6}}>
+          <span style={{color: "var(--text-muted)", fontWeight: 600}}>QTY AVAIL: </span> 
+          {isEditing ? <input className="edit-inp" style={{width: 50}} value={formData.qtyAvail} onChange={e=>setFormData({...formData, qtyAvail: e.target.value})} /> : <span style={{fontWeight: 700}}>{formData.qtyAvail}</span>}
+        </div>
+        <div style={{gridColumn: "1 / -1"}}><span style={{color: "var(--text-muted)", fontWeight: 600}}>SUPPLIER: </span> <span style={{fontWeight: 700}}>{product?.supplier || "N/A"}</span></div>
+      </div>
+    </div>
+  );
+}
+
+/* ══════════════════════════════════════════
+RECENT ROW COMPONENT
+══════════════════════════════════════════ */
+function RecentRow({scan, onClick}) {
+  const {product, parsed} = scan;
+  
+  return (
+    <div onClick={onClick} className="press fade-up" style={{
+      display: 'flex', alignItems: 'center', gap: 12,
+      padding: '12px', marginBottom: '8px',
+      background: 'var(--card-bg)', border: '1px solid var(--border-color)',
+      borderRadius: '12px', cursor: 'pointer',
+      boxShadow: '0 1px 2px rgba(0,0,0,0.02)'
+    }}>
+      <div style={{
+        width: 44, height: 44, borderRadius: 10, flexShrink: 0,
+        background: product ? "var(--accent-teal-light)" : "var(--status-red-light)",
+        color: product ? "var(--accent-teal-dark)" : "var(--status-red)",
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+      }}>
+        <span style={{fontSize: 20}}>📦</span>
+      </div>
+      <div style={{flex: 1, minWidth: 0}}>
+        <div style={{fontSize: 13, fontWeight: 700, color: 'var(--text-main)',
+        overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>
+          {product?.description || <span style={{color:'var(--status-red)'}}>Not found: {scan.raw.slice(0,16)}</span>}
+        </div>
+        <div style={{fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, marginTop: 2}}>
+          {parsed.gtin || scan.raw}
+        </div>
+      </div>
+      <div style={{textAlign: 'right', flexShrink: 0}}>
+        {parsed.expiry && (
+          <div className="mono" style={{fontSize: 12, fontWeight: 700, color: 'var(--text-main)'}}>
+            {parsed.expiry}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ══════════════════════════════════════════
+MAIN APP
+══════════════════════════════════════════ */
+export default function PharmaScanPro() {
+  const [showSplash, setShowSplash] = useState(true);
+  const [input, setInput] = useState("");
+  const [scans, setScans] = useState([]);
+  const [card, setCard] = useState(null);
+  const [pulsing, setPulsing] = useState(false);
+  const [err, setErr] = useState("");
+  const inputRef = useRef();
+
+  useEffect(() => {
+    const timer = setTimeout(() => setShowSplash(false), 2500);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const process = useCallback((raw) => {
+    const v = (raw||"").trim(); if (!v) return;
+    const parsed = parseGS1(v);
+    const product = lookup(parsed);
+    const rec = {id: Date.now(), ts: Date.now(), raw: v, parsed, product, price: "0.00", qtyAvail: "0"};
+    
+    setCard({...rec, _k: Date.now()});
+    setScans(prev => [rec, ...prev.slice(0, 99)]);
+    setInput("");
+    setPulsing(true); setTimeout(() => setPulsing(false), 700);
+    
+    if (!product) { 
+      setErr("Product not in master — check GTIN or RMS"); 
+      setTimeout(() => setErr(""), 3000); 
+    } else {
+      setErr("");
+    }
+    setTimeout(() => inputRef.current?.focus(), 50);
+  }, []);
+
+  const handleUpdateCard = (id, updatedData) => {
+    setScans(prev => prev.map(s => s.id === id ? {
+      ...s, 
+      price: updatedData.price, 
+      qtyAvail: updatedData.qtyAvail,
+      parsed: {...s.parsed, qty: updatedData.qty, expiry: updatedData.exp, batch: updatedData.batch}
+    } : s));
+  };
+
+  if (showSplash) {
+    return (
+      <div className="app">
+        <G />
+        <div className="splash-screen">
+          <div className="splash-text">EXPIRY MADE EASY</div>
+          <div className="splash-sub caligraphy">by a pharmacist</div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="app">
+      <G/>
+
+      {/* ══ HEADER ══ */}
+      <header style={{
+        background: "var(--card-bg)", borderBottom: "1px solid var(--border-color)",
+        padding: "16px 20px 12px", zIndex: 50, boxShadow: "0 1px 3px rgba(0,0,0,0.04)"
+      }}>
+        <div style={{display: "flex", justifyContent: "space-between", alignItems: "center"}}>
+          <div style={{display: "flex", alignItems: "center", gap: 10}}>
+            <div className="shadow-teal" style={{width: 36, height: 36, background: "var(--accent-teal)", borderRadius: 12, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18, color: "white"}}>💊</div>
+            <div>
+              <div style={{fontSize: 16, fontWeight: 800, color: "var(--text-main)", letterSpacing: "-0.02em"}}>
+                Pharma Track <span style={{color: "var(--accent-teal)"}}>Pro</span>
+              </div>
+              <div className="caligraphy" style={{fontSize: 16, color: "var(--text-muted)", marginTop: -2}}>
+                vysakh
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      {/* ══ SCROLLABLE BODY ══ */}
+      <div style={{flex: 1, padding: "20px 16px", overflowY: "auto", paddingBottom: 100}}>
+        
+        {/* ── SCAN BAR ── */}
+        <div style={{
+          background: "var(--card-bg)", borderRadius: 16, padding: "16px", 
+          marginBottom: 20, border: "1px solid var(--border-color)",
+          boxShadow: "0 1px 3px rgba(0,0,0,0.06)"
+        }}>
+          <div style={{fontSize: 10, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--text-muted)", marginBottom: 12}}>
+            Scan or Enter Barcode
+          </div>
+          
+          <div className="scanbar" style={{
+            display: "flex", alignItems: "center", gap: 10,
+            background: "#f8fafc", border: "1px solid var(--border-color)",
+            borderRadius: 12, padding: "4px 4px 4px 14px",
+          }}>
+            <span style={{color: "var(--text-muted)", fontSize: 16}}>🔍</span>
+            <input
+              ref={inputRef} value={input} autoFocus
+              onChange={e => setInput(e.target.value)}
+              onKeyDown={e => e.key === "Enter" && process(input)}
+              placeholder="GTIN / RMS / Barcode…"
+              className="inp mono"
+            />
+            <button
+              onClick={() => process(input)}
+              className={`press shadow-teal ${pulsing ? "pulse" : ""}`}
+              style={{
+                background: "var(--accent-teal)", border: "none", borderRadius: 10,
+                padding: "10px 16px", fontSize: 12, fontWeight: 800,
+                color: "white", cursor: "pointer", flexShrink: 0
+              }}
+            >SCAN</button>
+          </div>
+
+          {err && (
+            <div className="fade-up" style={{ marginTop: 10, fontSize: 11, fontWeight: 700, color: "var(--status-red)", background: "var(--status-red-light)", padding: "8px 12px", borderRadius: 8 }}>
+              ⚠ {err}
+            </div>
+          )}
+        </div>
+
+        {/* Active card */}
+        {card && <ResultCard key={card._k} scan={card} onClose={() => setCard(null)} onUpdate={handleUpdateCard} />}
+
+        {/* Recent Scans */}
+        {scans.length > 0 && (
+          <div>
+            <div style={{display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, marginTop: card ? 10 : 0}}>
+              <span style={{fontSize: 10, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--text-muted)"}}>
+                Recent Scans
+              </span>
+              <span style={{fontSize: 11, fontWeight: 700, color: "var(--accent-teal)", cursor: "pointer"}}>View All →</span>
+            </div>
+            <div>
+              {scans.slice(0, 30).map(s => (
+                <RecentRow key={s.id} scan={s} onClick={() => setCard({...s, _k: Date.now()})} />
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Empty state */}
+        {!scans.length && !card && (
+          <div style={{textAlign: "center", padding: "40px 16px", color: "var(--text-muted)"}}>
+            <div style={{fontSize: 46, marginBottom: 12, opacity: .4}}>⊡</div>
+            <div style={{fontSize: 16, fontWeight: 800, color: "var(--text-main)", marginBottom: 6}}>Ready to scan</div>
+            <div style={{fontSize: 12, lineHeight: 1.6, maxWidth: 250, margin: "0 auto"}}>
+              Supports EAN-13, GS1 raw formats, and RMS code entry.
+            </div>
+            
+            <button onClick={() => process("4008500109427")} className="press" style={{
+              marginTop: 24, background: "var(--accent-teal-light)", border: "1px solid var(--accent-teal)",
+              color: "var(--accent-teal-dark)", padding: "10px 20px", borderRadius: 10, fontSize: 12, fontWeight: 800
+            }}>
+              Test Scan Demo (Bepanthen)
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* ══ BOTTOM NAVIGATION ══ */}
+      <nav style={{
+        background: "var(--card-bg)", borderTop: "1px solid var(--border-color)",
+        display: "flex", padding: "10px 0 20px", marginTop: "auto",
+        boxShadow: "0 -4px 12px rgba(0,0,0,0.03)"
+      }}>
+        <div style={{flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 4, color: "var(--accent-teal)", cursor: "pointer"}}>
+          <span style={{fontSize: 20}}>📷</span>
+          <span style={{fontSize: 10, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.05em"}}>Scan</span>
+        </div>
+        <div style={{flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 4, color: "var(--text-muted)", opacity: 0.6, cursor: "pointer"}}>
+          <span style={{fontSize: 20}}>📋</span>
+          <span style={{fontSize: 10, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.05em"}}>History</span>
+        </div>
+        <div style={{flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 4, color: "var(--text-muted)", opacity: 0.6, cursor: "pointer"}}>
+          <span style={{fontSize: 20}}>📊</span>
+          <span style={{fontSize: 10, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.05em"}}>Dashboard</span>
+        </div>
+      </nav>
+
+    </div>
+  );
+}
